@@ -5,6 +5,11 @@ let package = Package(
     name: "PressureHapticsKit",
     platforms: [.macOS(.v13)],
     products: [
+        .executable(name: "phkit-samples", targets: ["PHKitSamples"]),
+        .library(name: "PHKitTesting", targets: ["PHKitTesting"]),
+        .executable(name: "phkit-studio", targets: ["PHKitStudio"]),
+        .executable(name: "phkit", targets: ["PHKitCLI"]),
+        .library(name: "PHKit", targets: ["PHKit"]),
         .library(name: "PressureHapticsCore", targets: ["PressureHapticsCore"]),
         .library(
             name: "PressureHapticsTrackpad",
@@ -31,6 +36,11 @@ let package = Package(
         .package(url: "https://github.com/KrishKrosh/OpenMultitouchSupport.git", exact: "1.0.12"),
     ],
     targets: [
+        .executableTarget(name: "PHKitSamples", dependencies: ["PHKit", "PHKitTesting"]),
+        .target(name: "PHKitTesting", dependencies: ["PHKit"]),
+        .executableTarget(name: "PHKitStudio", dependencies: ["PHKit"]),
+        .executableTarget(name: "PHKitCLI", dependencies: ["PHKit"]),
+        .target(name: "PHKit", dependencies: ["PressureHapticsCore", "PressureHapticsTrackpad"]),
         .target(name: "PressureHapticsCore"),
         .target(
             name: "PressureHapticsMultitouch",
@@ -64,7 +74,7 @@ let package = Package(
         ),
         .testTarget(
             name: "PressureHapticsKitComprehensiveTests",
-            dependencies: ["PressureHapticsCore", "PressureHapticsTrackpad"],
+            dependencies: ["PressureHapticsCore", "PressureHapticsTrackpad", "PHKitTesting"],
             path: "test"
         ),
     ]

@@ -1,13 +1,36 @@
 # PressureHapticsKit
 
-macOSのトラックパッド圧力入力を取得し、圧力レベルに応じたハプティック出力へ変換するSwift Packageです。
+macOSのトラックパッド圧力入力とハプティック出力を扱うSwift Packageです。統合製品 `PHKit` はパターン再生、接触解析、仮想コントロール、テクスチャとオーディオ解析を提供します。従来の `PressureHapticsCore` と `PressureHapticsTrackpad` も利用できます。
+
+## PHKit を使う
+
+`Package.swift` の対象ターゲットに `.product(name: "PHKit", package: "PressureHapticsKit")` を追加します。次のコードは MainActor 上から呼び、作成したエンジンをアプリの状態に保持します。
+
+```swift
+import PHKit
+
+let engine = HapticEngine(output: .appKit())
+try engine.play(HapticPreset.doubleClick.pattern)
+```
+
+```sh
+swift run phkit devices
+swift run phkit play doubleClick --mock
+swift run phkit benchmark
+swift run phkit-studio
+```
+
+- [SDK ガイドとサンプル](docs/sdk-guide.md)
+- [機器の互換性と実機確認手順](docs/hardware.md)
+- [現行分析と実装ロードマップ](docs/superpowers/plans/2026-12-04-phkit-sdk.md)
+- [変更履歴](CHANGELOG.md) · [開発への参加](CONTRIBUTING.md) · [第三者ライセンス](THIRD_PARTY_NOTICES.md)
 
 ## 動作条件
 
 - macOS 13以上
 - Xcode 16以上
-- `OpenMultitouchSupport`が使用するPrivate Frameworkへの依存あり
-- App Sandboxは無効化が必要
+- `OpenMultitouchSupport` 経由の入力と内蔵出力には、Private Framework と App Sandbox の無効化が必要
+- AppKit バックエンドは公開 API を使用
 - アプリ内で`TrackpadPressureHaptics`を同時に開始するインスタンスは1つだけにする
 
 ## 内部構造

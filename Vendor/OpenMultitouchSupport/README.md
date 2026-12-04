@@ -19,6 +19,10 @@ Local changes in `OMSManager.swift`:
   lock, and `stopListening()` removes the listener and clears it under one
   lock, so concurrent start/stop calls can no longer leak or remove a listener
   more than once.
+- Lifecycle calls enter the main queue before locking because the native
+  listener API dispatches to the main queue internally.
+- The legacy stream keeps its newest frame, and a formatted wall timestamp is
+  shared by all contacts within a frame.
 - The Combine `Sendable` conformances come from the upstream Swift target.
 
 PressureHapticsKit owns the bounded buffer, contact tracking, and freshness

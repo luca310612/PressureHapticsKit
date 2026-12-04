@@ -1,6 +1,6 @@
 import PressureHapticsMultitouch
 
-public enum TrackpadTouchPhase: String, Sendable, Hashable, CaseIterable {
+public enum TrackpadTouchPhase: String, Codable, Sendable, Hashable, CaseIterable {
     case notTouching
     case starting
     case hovering
@@ -33,7 +33,7 @@ public enum TrackpadTouchPhase: String, Sendable, Hashable, CaseIterable {
     }
 }
 
-public struct TrackpadTouchSample: Sendable, Hashable {
+public struct TrackpadTouchSample: Codable, Sendable, Hashable {
     public let id: Int32
     public let position: SIMD2<Float>
     public let pressure: Float

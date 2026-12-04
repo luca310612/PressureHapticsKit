@@ -1,4 +1,4 @@
-public struct PressureCalibrationPoint: Sendable, Hashable {
+public struct PressureCalibrationPoint: Codable, Sendable, Hashable {
     public let pressure: Float
     public let grams: Float
 
@@ -15,7 +15,7 @@ public enum PressureCalibrationError: Error, Sendable, Equatable {
     case massPointsMustBeAscending
 }
 
-public struct PressureCalibration: Sendable, Hashable {
+public struct PressureCalibration: Codable, Sendable, Hashable {
     public let restingPressure: Float
     public let maximumPressure: Float
     public let massPoints: [PressureCalibrationPoint]

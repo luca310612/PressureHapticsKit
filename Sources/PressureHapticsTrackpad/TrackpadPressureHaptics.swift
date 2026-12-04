@@ -3,13 +3,19 @@ import Foundation
 import PressureHapticsCore
 import PressureHapticsMultitouch
 
-public struct HapticTriggerResult {
+public struct HapticTriggerResult: Sendable {
     public let level: Int
     public let succeeded: Bool
+    public let error: HapticError?
 
     public init(level: Int, succeeded: Bool) {
+        self.init(level: level, succeeded: succeeded, error: nil)
+    }
+
+    public init(level: Int, succeeded: Bool, error: HapticError?) {
         self.level = level
         self.succeeded = succeeded
+        self.error = error
     }
 }
 
@@ -21,7 +27,8 @@ public enum TrackpadPressureHapticsStartError: Error, Sendable, Equatable {
 @MainActor
 public final class TrackpadPressureHaptics {
     private let inputSource: any TrackpadInputSource
-    private let hapticTrigger: (RawHapticCommand) -> Bool
+    private let hapticTrigger: (RawHapticCommand) throws -> Void
+    private let output: HapticOutput?
     private let uptime: @Sendable () -> TimeInterval
     private var frameProcessor: PressureFrameProcessor
     private var listeningTask: Task<Void, Never>?
@@ -35,7 +42,9 @@ public final class TrackpadPressureHaptics {
     private var repeatingHapticLevel: Int?
     private var repeatingHapticGeneration: UInt64 = 0
     private var ownsListening = false
-    private static weak var activeInstance: TrackpadPressureHaptics?
+    private var minimumOutputFrameTime: TimeInterval = 0
+    private var frameContinuation: AsyncStream<PressureInputFrame>.Continuation?
+    package static weak var activeInstance: TrackpadPressureHaptics?
     /// Old pressure must never be replayed as current tactile feedback.
     static let maximumFrameAge: TimeInterval = 0.1
 
@@ -43,6 +52,8 @@ public final class TrackpadPressureHaptics {
     public var onPressureSample: ((Float, Int) -> Void)?
     /// Receives the pressure selected by `selectionStrategy`.
     public var onSelectedPressureSample: ((Float?, Int) -> Void)?
+    /// Delivers the timestamp and producer-side contact generations.
+    public var onInputFrame: ((PressureInputFrame) -> Void)?
     public var onTouchFrame: (([TrackpadTouchSample]) -> Void)?
     public var onHapticTrigger: ((HapticTriggerResult) -> Void)?
     public private(set) var lastStartError: TrackpadPressureHapticsStartError?
@@ -112,7 +123,10 @@ public final class TrackpadPressureHaptics {
         level: Int,
         generation: UInt64
     ) {
-        let repeatDelayNanoseconds = Self.repeatDelayNanoseconds(for: rate)
+        let repeatDelayNanoseconds = Self.repeatDelayNanoseconds(
+            for: output.map { min(rate, 1 / $0.outputGuard.minimumInterval) } ?? rate
+        )
+        let stopGeneration = output?.outputGuard.stopGeneration
         repeatingHapticLevel = level
         let task = Task { [weak self] in
             while !Task.isCancelled {
@@ -131,6 +145,10 @@ public final class TrackpadPressureHaptics {
                       self.repeatingHapticGeneration == generation else {
                     return
                 }
+                guard self.output?.outputGuard.stopGeneration == stopGeneration else {
+                    self.stopHaptic()
+                    return
+                }
                 self.performHapticTrigger(level: level)
             }
         }
@@ -141,37 +159,59 @@ public final class TrackpadPressureHaptics {
         calibration: PressureCalibration,
         profile: PressureHapticProfile = .sevenStage
     ) {
-        let manager = OMSManager.shared
-        self.init(
-            calibration: calibration,
-            profile: profile,
-            inputSource: OMSTrackpadInputSource(manager: manager),
-            hapticTrigger: { command in
-                manager.triggerRawHaptic(
-                    actuationID: command.actuationID,
-                    unknown1: command.rawParameter1,
-                    unknown2: command.rawParameter2,
-                    unknown3: command.rawParameter3
-                )
-            }
-        )
+        self.init(calibration: calibration, profile: profile, output: .openMultitouchSupport())
     }
 
-    init(
+    /// Connects the legacy pressure profile to an injectable command output.
+    public convenience init(
+        calibration: PressureCalibration,
+        profile: PressureHapticProfile = .sevenStage,
+        output: HapticOutput
+    ) {
+        self.init(calibration: calibration, profile: profile, output: output,
+                  inputSource: OMSTrackpadInputSource(manager: .shared))
+    }
+
+    /// Uses the same frame lifecycle as native input with a custom input source.
+    public convenience init(
+        calibration: PressureCalibration,
+        profile: PressureHapticProfile = .sevenStage,
+        output: HapticOutput,
+        inputSource: any TrackpadInputSource,
+        clock: any HapticClock = UptimeHapticClock()
+    ) {
+        self.init(calibration: calibration, profile: profile,
+                  inputSource: inputSource, uptime: { clock.now }, output: output) {
+            try output.play(.raw($0))
+        }
+    }
+
+    convenience init(
         calibration: PressureCalibration,
         profile: PressureHapticProfile = .sevenStage,
         inputSource: any TrackpadInputSource = OMSTrackpadInputSource(manager: .shared),
         uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         hapticTrigger: @escaping (RawHapticCommand) -> Bool
     ) {
+        self.init(calibration: calibration, profile: profile, inputSource: inputSource, uptime: uptime, output: nil) {
+            guard hapticTrigger($0) else { throw HapticError.backendRejected }
+        }
+    }
+
+    private init(
+        calibration: PressureCalibration,
+        profile: PressureHapticProfile,
+        inputSource: any TrackpadInputSource,
+        uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        output: HapticOutput?,
+        hapticTrigger: @escaping (RawHapticCommand) throws -> Void
+    ) {
         self.inputSource = inputSource
         self.profile = profile
         self.uptime = uptime
+        self.output = output
         self.hapticTrigger = hapticTrigger
-        frameProcessor = PressureFrameProcessor(
-            calibration: calibration,
-            profile: profile
-        )
+        frameProcessor = PressureFrameProcessor(calibration: calibration, profile: profile)
     }
 
     deinit {
@@ -179,6 +219,7 @@ public final class TrackpadPressureHaptics {
         inputObservation?.cancel()
         frameBuffer?.finish()
         repeatingHapticTask?.cancel()
+        frameContinuation?.finish()
         if ownsListening {
             inputSource.stopListening()
         }
@@ -250,6 +291,8 @@ public final class TrackpadPressureHaptics {
         inputObservation = nil
         frameBuffer?.finish()
         frameBuffer = nil
+        frameContinuation?.finish()
+        frameContinuation = nil
         lastContactTokens = [:]
         lastReleaseToken = nil
         stopHaptic()
@@ -270,7 +313,17 @@ public final class TrackpadPressureHaptics {
         onPressureSample = nil
         onSelectedPressureSample = nil
         onTouchFrame = nil
+        onInputFrame = nil
         onHapticTrigger = nil
+    }
+
+    /// Begins a newest-only stream of timestamped contacts from this listener.
+    /// Opening another stream replaces the previous stream. A stop ends it.
+    public func inputFrames() -> AsyncStream<PressureInputFrame> {
+        frameContinuation?.finish()
+        let (stream, continuation) = AsyncStream<PressureInputFrame>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        frameContinuation = continuation
+        return stream
     }
 
     public func triggerHaptic(level: Int) {
@@ -305,10 +358,28 @@ public final class TrackpadPressureHaptics {
         return max(UInt64(nanoseconds), 1)
     }
 
+    /// Stops local repeats and latches the budget shared by hardware outputs.
+    public func emergencyStop() {
+        stopHaptic()
+        output?.emergencyStop()
+    }
+
+    /// Clears a previous emergency stop before issuing new commands.
+    public func resetEmergencyStop() { output?.outputGuard.resetEmergencyStop() }
+
     public func stopHaptic() {
         repeatingHapticGeneration &+= 1
         repeatingHapticLevel = nil
         replaceRepeatingHapticTask(with: nil)
+    }
+
+    package func resetForHardwareTransition() {
+        minimumOutputFrameTime = uptime()
+        stopHaptic()
+        frameBuffer?.resetContacts()
+        lastContactTokens.removeAll(keepingCapacity: true)
+        lastReleaseToken = nil
+        frameProcessor.reset()
     }
 
     private func consume(_ frame: TrackpadInputFrame) {
@@ -318,6 +389,8 @@ public final class TrackpadPressureHaptics {
                 // The release was coalesced after a contact we already delivered.
                 let generation = listeningGeneration
                 lastContactTokens.removeAll(keepingCapacity: true)
+                publish(.init(touches: release.touches, timestamp: release.timestamp, sequence: release.sequence))
+                guard listeningGeneration == generation else { return }
                 consume(release.touches, timestamp: release.timestamp)
                 guard listeningGeneration == generation else { return }
             }
@@ -337,15 +410,26 @@ public final class TrackpadPressureHaptics {
         lastContactTokens = frame.contactTokens
         frameProcessor.restoreTouchOrder(frame.touchOrder)
 
+        let generation = listeningGeneration
+        publish(.init(touches: frame.touches, timestamp: frame.timestamp,
+                      contactGenerations: frame.contactTokens, sequence: frame.sequence))
+        guard listeningGeneration == generation else { return }
         let uptime = self.uptime
+        let minimumOutputFrameTime = self.minimumOutputFrameTime
         consume(
             frame.touches,
             timestamp: frame.timestamp,
             isFresh: {
                 let age = uptime() - frame.timestamp
-                return age.isFinite && age >= 0 && age <= Self.maximumFrameAge
+                return frame.timestamp >= minimumOutputFrameTime &&
+                    age.isFinite && age >= 0 && age <= Self.maximumFrameAge
             }
         )
+    }
+
+    private func publish(_ frame: PressureInputFrame) {
+        frameContinuation?.yield(frame)
+        onInputFrame?(frame)
     }
 
     func consume(
@@ -403,7 +487,7 @@ public final class TrackpadPressureHaptics {
 
     private func performHapticTrigger(level: Int) {
         guard (1...profile.levels.count).contains(level) else {
-            onHapticTrigger?(.init(level: level, succeeded: false))
+            onHapticTrigger?(.init(level: level, succeeded: false, error: .invalidCommand))
             return
         }
 
@@ -415,9 +499,17 @@ public final class TrackpadPressureHaptics {
         command: RawHapticCommand,
         onFailure: () -> Void = {}
     ) {
-        let succeeded = hapticTrigger(command)
-        if !succeeded { onFailure() }
-        onHapticTrigger?(.init(level: level, succeeded: succeeded))
+        do {
+            try hapticTrigger(command)
+            onHapticTrigger?(.init(level: level, succeeded: true))
+        } catch {
+            onFailure()
+            let failure = error as? HapticError ?? .backendRejected
+            if failure == .deviceUnavailable || failure == .emergencyStopped || failure == .dutyCycleLimited {
+                stopHaptic()
+            }
+            onHapticTrigger?(.init(level: level, succeeded: false, error: failure))
+        }
     }
 
     private func replaceRepeatingHapticTask(

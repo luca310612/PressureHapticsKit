@@ -2,9 +2,8 @@ import Combine
 import Foundation
 import PressureHapticsMultitouch
 
-/// Internal boundary so listener failure and queued input are testable without
-/// opening a device or sending a native haptic command.
-protocol TrackpadInputSource: Sendable {
+/// A replaceable producer of timestamped full touch frames.
+public protocol TrackpadInputSource: Sendable {
     var isListening: Bool { get }
     func startListening() -> Bool
     func stopListening()

@@ -60,7 +60,7 @@ public final class OMSManager: Sendable {
         }
     }
     public var touchDataStream: AsyncStream<[OMSTouchData]> {
-        AsyncStream { continuation in
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let cancellable = touchDataSubject.sink { value in
                 continuation.yield(value)
             }
@@ -92,6 +92,9 @@ public final class OMSManager: Sendable {
 
     @discardableResult
     public func startListening() -> Bool {
+        if !Thread.isMainThread {
+            return DispatchQueue.main.sync { startListening() }
+        }
         guard let xcfManager = protectedManager.withLockUnchecked(\.self) else {
             return false
         }
@@ -113,6 +116,9 @@ public final class OMSManager: Sendable {
 
     @discardableResult
     public func stopListening() -> Bool {
+        if !Thread.isMainThread {
+            return DispatchQueue.main.sync { stopListening() }
+        }
         guard let xcfManager = protectedManager.withLockUnchecked(\.self) else {
             return false
         }
@@ -156,6 +162,7 @@ public final class OMSManager: Sendable {
             touchFrameSubject.send(TimedTouchFrame(touches: [], timestamp: timestamp))
             touchDataSubject.send([])
         } else {
+            let displayTime = dateFormatter.string(from: Date.now)
             let array = touches.compactMap { touch -> OMSTouchData? in
                 guard let state = OMSState(touch.state) else { return nil }
                 return OMSTouchData(
@@ -167,7 +174,7 @@ public final class OMSManager: Sendable {
                     angle: touch.angle,
                     density: touch.density,
                     state: state,
-                    timestamp: dateFormatter.string(from: Date.now)
+                    timestamp: displayTime
                 )
             }
             touchFrameSubject.send(TimedTouchFrame(touches: array, timestamp: timestamp))

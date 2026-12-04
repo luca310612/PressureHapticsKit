@@ -1,4 +1,4 @@
-public struct RawHapticCommand: Sendable, Hashable {
+public struct RawHapticCommand: Codable, Sendable, Hashable {
     public let actuationID: Int32
     public let rawParameter1: UInt32
     public let rawParameter2: Float
