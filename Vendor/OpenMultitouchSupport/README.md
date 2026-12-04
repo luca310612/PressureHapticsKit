@@ -4,9 +4,10 @@ Copied from OpenMultitouchSupport 1.0.12, commit
 `1a4aeff416773ae04bfce515f94b872cfa2c47ba`:
 https://github.com/KrishKrosh/OpenMultitouchSupport
 
-Only the Swift wrapper, package manifest, and upstream MIT license are vendored.
-The native XCFramework still uses the original 1.0.12 URL and SHA-256 checksum
-in `Package.swift`; no native binary or build cache is copied here.
+The Swift wrapper and upstream MIT license are vendored. The root
+`Package.swift` defines the `PressureHapticsMultitouch` target and pins the
+upstream Swift package to 1.0.12. Both wrappers use the XCFramework declared
+by that package.
 
 Local changes in `OMSManager.swift`:
 
@@ -18,6 +19,7 @@ Local changes in `OMSManager.swift`:
   lock, and `stopListening()` removes the listener and clears it under one
   lock, so concurrent start/stop calls can no longer leak or remove a listener
   more than once.
+- The Combine `Sendable` conformances come from the upstream Swift target.
 
 PressureHapticsKit owns the bounded buffer, contact tracking, and freshness
 checks. Its tests run with injected input and haptic implementations.

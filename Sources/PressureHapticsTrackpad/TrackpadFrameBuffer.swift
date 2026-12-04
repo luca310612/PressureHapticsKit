@@ -2,16 +2,22 @@ import Foundation
 import os
 
 struct TrackpadInputFrame: Sendable {
+    struct Release: Sendable {
+        let token: UInt64
+        let touches: [TrackpadTouchSample]
+        let timestamp: TimeInterval
+    }
+
     let touches: [TrackpadTouchSample]
     let timestamp: TimeInterval
     let touchOrder: [Int32]
     /// Tokens distinguish a continuing contact from a reused contact ID.
     let contactTokens: [Int32: UInt64]
+    let latestRelease: Release?
 }
 
-/// Tracks contact lifetimes on the producer thread while keeping only the
-/// latest pending frame. UI stalls cannot grow the queue or lose a release
-/// followed by a new contact that happens to reuse the same ID.
+/// Tracks contact lifetimes on the producer thread and keeps only the latest
+/// pending frame and the most recent transition to no active contacts.
 final class TrackpadFrameBuffer: Sendable {
     let stream: AsyncStream<TrackpadInputFrame>
     private let continuation: AsyncStream<TrackpadInputFrame>.Continuation
@@ -21,6 +27,7 @@ final class TrackpadFrameBuffer: Sendable {
         var touchOrder: [Int32] = []
         var contactTokens: [Int32: UInt64] = [:]
         var nextToken: UInt64 = 0
+        var latestRelease: TrackpadInputFrame.Release?
         var isFinished = false
     }
 
@@ -37,6 +44,10 @@ final class TrackpadFrameBuffer: Sendable {
             guard !state.isFinished else { return }
             let activeTouches = touches.filter { $0.phase.isTouching && $0.pressure.isFinite }
             let activeIDs = Set(activeTouches.map(\.id))
+            if activeIDs.isEmpty && !state.contactTokens.isEmpty {
+                // A new contact gets a new token before any subsequent release.
+                state.latestRelease = .init(token: state.nextToken, touches: touches, timestamp: timestamp)
+            }
             state.touchOrder.removeAll { !activeIDs.contains($0) }
             state.contactTokens = state.contactTokens.filter { activeIDs.contains($0.key) }
             for touch in activeTouches where state.contactTokens[touch.id] == nil {
@@ -48,7 +59,8 @@ final class TrackpadFrameBuffer: Sendable {
                 touches: touches,
                 timestamp: timestamp,
                 touchOrder: state.touchOrder,
-                contactTokens: state.contactTokens
+                contactTokens: state.contactTokens,
+                latestRelease: state.latestRelease
             ))
         }
     }

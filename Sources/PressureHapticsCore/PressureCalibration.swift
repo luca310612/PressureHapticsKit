@@ -87,17 +87,23 @@ public struct PressureCalibration: Sendable, Hashable {
         return Float(min(max(normalized, 0), Double(PressureNormalization.maximum)))
     }
 
-    public func grams(for pressure: Float) -> Float? {
-        guard pressure.isFinite, massPoints.count >= 2 else { return nil }
+    var validatedMassPoints: [PressureCalibrationPoint]? {
+        guard massPoints.count >= 2,
+              massPoints.allSatisfy({ $0.pressure.isFinite && $0.grams.isFinite && $0.grams >= 0 }) else {
+            return nil
+        }
+
         let points = massPoints.sorted { $0.pressure < $1.pressure }
-        guard points.allSatisfy({
-                  $0.pressure.isFinite && $0.grams.isFinite && $0.grams >= 0
-              }),
-              zip(points, points.dropFirst()).allSatisfy({
-                  $0.0.pressure < $0.1.pressure && $0.0.grams <= $0.1.grams
+        guard zip(points, points.dropFirst()).allSatisfy({ previous, next in
+                  previous.pressure < next.pressure && previous.grams <= next.grams
               }) else {
             return nil
         }
+        return points
+    }
+
+    public func grams(for pressure: Float) -> Float? {
+        guard pressure.isFinite, let points = validatedMassPoints else { return nil }
         if pressure <= points[0].pressure { return points[0].grams }
         if pressure >= points[points.count - 1].pressure { return points[points.count - 1].grams }
         for pair in zip(points, points.dropFirst()) where pressure <= pair.1.pressure {

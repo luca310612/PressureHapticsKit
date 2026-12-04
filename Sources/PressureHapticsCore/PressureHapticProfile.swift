@@ -131,6 +131,7 @@ public struct PressureHapticProfile: Sendable, Hashable {
     /// Builds a profile with `levelCount` evenly spaced thresholds running
     /// from `firstThreshold` toward full pressure on the 0–10 scale, with
     /// linearly interpolated command intensities inside `intensityRange`.
+    /// `levelCount` must be between 1 and 65,536 inclusive.
     ///
     /// Provide `actuationIDs` (one per level) to choose the device actuation
     /// pattern explicitly; otherwise each intensity is mapped onto the
@@ -145,7 +146,7 @@ public struct PressureHapticProfile: Sendable, Hashable {
         intensityRange: ClosedRange<Float> = 0.5...2.0,
         actuationIDs: [Int32]? = nil
     ) throws -> PressureHapticProfile {
-        guard levelCount >= 1 else {
+        guard (1...65_536).contains(levelCount) else {
             throw PressureHapticProfileError.invalidLevelCount(levelCount)
         }
 
@@ -159,6 +160,10 @@ public struct PressureHapticProfile: Sendable, Hashable {
         if levelCount >= 2, firstThreshold == PressureNormalization.maximum {
             throw PressureHapticProfileError
                 .firstThresholdMustBeBelowMaximum
+        }
+
+        if let actuationIDs, actuationIDs.count != levelCount {
+            throw PressureHapticProfileError.mismatchedLevelArrays
         }
 
         let thresholdStep = (PressureNormalization.maximum - firstThreshold)

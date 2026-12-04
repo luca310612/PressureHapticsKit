@@ -90,27 +90,46 @@ public struct PressureFrameProcessor: Sendable {
         selectionStrategy: PressureSelectionStrategy = .maximum,
         rate: Double = 0
     ) -> PressureFrameResult {
+        let sample = sample(touches, selectionStrategy: selectionStrategy)
+        return PressureFrameResult(
+            maximumPressure: sample.maximumPressure,
+            selectedPressure: sample.selectedPressure,
+            activeTouchCount: sample.activeTouchCount,
+            emission: hapticEmission(
+                for: sample.selectedPressure,
+                timestamp: timestamp,
+                rate: rate
+            )
+        )
+    }
+
+    mutating func sample(
+        _ touches: [TrackpadTouchSample],
+        selectionStrategy: PressureSelectionStrategy
+    ) -> (maximumPressure: Float, selectedPressure: Float?, activeTouchCount: Int) {
         let activeTouches = touches.filter {
             $0.phase.isTouching && $0.pressure.isFinite
         }
         let maximumPressure = activeTouches.map(\.pressure).max() ?? 0
         updateTouchOrder(for: activeTouches)
-        let pressure = selectedPressure(
-            from: activeTouches,
-            using: selectionStrategy
+
+        return (
+            maximumPressure,
+            selectedPressure(from: activeTouches, using: selectionStrategy),
+            activeTouches.count
         )
-        let emission = controller.consume(
+    }
+
+    mutating func hapticEmission(
+        for pressure: Float?,
+        timestamp: TimeInterval,
+        rate: Double
+    ) -> HapticEmission? {
+        controller.consume(
             pressure: pressure ?? 0,
             isTouching: pressure != nil,
             timestamp: timestamp,
             rate: rate
-        )
-
-        return PressureFrameResult(
-            maximumPressure: maximumPressure,
-            selectedPressure: pressure,
-            activeTouchCount: activeTouches.count,
-            emission: emission
         )
     }
 

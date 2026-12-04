@@ -28,19 +28,19 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(path: "Vendor/OpenMultitouchSupport"),
+        .package(url: "https://github.com/KrishKrosh/OpenMultitouchSupport.git", exact: "1.0.12"),
     ],
     targets: [
         .target(name: "PressureHapticsCore"),
         .target(
+            name: "PressureHapticsMultitouch",
+            dependencies: [.product(name: "OpenMultitouchSupport", package: "OpenMultitouchSupport")],
+            path: "Vendor/OpenMultitouchSupport/Sources/OpenMultitouchSupport",
+            swiftSettings: [.enableUpcomingFeature("ExistentialAny")]
+        ),
+        .target(
             name: "PressureHapticsTrackpad",
-            dependencies: [
-                "PressureHapticsCore",
-                .product(
-                    name: "OpenMultitouchSupport",
-                    package: "OpenMultitouchSupport"
-                ),
-            ]
+            dependencies: ["PressureHapticsCore", "PressureHapticsMultitouch"]
         ),
         .executableTarget(
             name: "PressureHapticsDemo",

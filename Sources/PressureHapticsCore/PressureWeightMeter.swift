@@ -7,9 +7,7 @@ public struct PressureWeightMeter: Sendable, Hashable {
     public private(set) var peakGrams: Float = 0
     public let resetThresholdGrams: Float
 
-    public var isMassCalibrated: Bool {
-        calibration?.massPoints.count ?? 0 >= 2
-    }
+    public var isMassCalibrated: Bool { calibration?.validatedMassPoints != nil }
 
     public init(
         calibration: PressureCalibration? = nil,
@@ -24,7 +22,7 @@ public struct PressureWeightMeter: Sendable, Hashable {
     public mutating func tare(rawPressure: Float) {
         guard rawPressure.isFinite else { return }
         zeroOffset = rawPressure
-        currentGrams = 0
+        currentGrams = grams(for: rawPressure)
         peakGrams = 0
     }
 
@@ -55,12 +53,13 @@ public struct PressureWeightMeter: Sendable, Hashable {
         return grams
     }
 
-    /// Converts pressure above the tare point to mass when calibration points
-    /// are available, or to legacy tare-relative pressure units otherwise.
+    /// Converts pressure above the tare point to mass using calibration points.
+    /// Returns nil for invalid points and legacy tare-relative pressure when
+    /// no points are supplied.
     public func grams(for rawPressure: Float) -> Float? {
         guard rawPressure.isFinite, let zeroOffset, zeroOffset.isFinite else { return nil }
 
-        if isMassCalibrated, let calibration {
+        if let calibration, !calibration.massPoints.isEmpty {
             guard let value = calibration.grams(for: rawPressure),
                   let tareValue = calibration.grams(for: zeroOffset) else {
                 return nil

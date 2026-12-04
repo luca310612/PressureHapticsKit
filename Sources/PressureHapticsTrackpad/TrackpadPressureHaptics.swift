@@ -1,7 +1,7 @@
 import Combine
 import Foundation
-import OpenMultitouchSupport
 import PressureHapticsCore
+import PressureHapticsMultitouch
 
 public struct HapticTriggerResult {
     public let level: Int
@@ -28,7 +28,9 @@ public final class TrackpadPressureHaptics {
     private var inputObservation: AnyCancellable?
     private var frameBuffer: TrackpadFrameBuffer?
     private var listeningGeneration: UInt64 = 0
+    private var profileGeneration: UInt64 = 0
     private var lastContactTokens: [Int32: UInt64] = [:]
+    private var lastReleaseToken: UInt64?
     private var repeatingHapticTask: Task<Void, Never>?
     private var repeatingHapticLevel: Int?
     private var repeatingHapticGeneration: UInt64 = 0
@@ -65,13 +67,14 @@ public final class TrackpadPressureHaptics {
             frameProcessor.resetHaptics()
         }
     }
-    /// Replacing the profile is possible at any time, including while
-    /// listening. Level selection state clears so thresholds are applied
-    /// from the next frame, and a repeating haptic stops when its level no
-    /// longer exists.
+    /// Replacing the profile clears level selection state. If an input callback
+    /// replaces it, automatic emission for that frame is skipped and the next
+    /// frame uses the new thresholds. Repeating haptics stop when their level
+    /// no longer exists.
     public var profile: PressureHapticProfile {
         didSet {
             guard oldValue != profile else { return }
+            profileGeneration &+= 1
             frameProcessor.profile = profile
             if let level = repeatingHapticLevel,
                !profile.levels.indices.contains(level - 1) {
@@ -220,6 +223,7 @@ public final class TrackpadPressureHaptics {
         inputObservation = observation
         frameBuffer = buffer
         lastContactTokens = [:]
+        lastReleaseToken = nil
         ownsListening = true
         Self.activeInstance = self
         lastStartError = nil
@@ -247,6 +251,7 @@ public final class TrackpadPressureHaptics {
         frameBuffer?.finish()
         frameBuffer = nil
         lastContactTokens = [:]
+        lastReleaseToken = nil
         stopHaptic()
         frameProcessor.reset()
         if ownsListening {
@@ -307,6 +312,17 @@ public final class TrackpadPressureHaptics {
     }
 
     private func consume(_ frame: TrackpadInputFrame) {
+        if let release = frame.latestRelease, release.token != lastReleaseToken {
+            lastReleaseToken = release.token
+            if !lastContactTokens.isEmpty && !frame.contactTokens.isEmpty {
+                // The release was coalesced after a contact we already delivered.
+                let generation = listeningGeneration
+                lastContactTokens.removeAll(keepingCapacity: true)
+                consume(release.touches, timestamp: release.timestamp)
+                guard listeningGeneration == generation else { return }
+            }
+        }
+
         let continuingContacts = frame.contactTokens.filter {
             lastContactTokens[$0.key] == $0.value
         }
@@ -338,37 +354,51 @@ public final class TrackpadPressureHaptics {
         isFresh: () -> Bool = { true }
     ) {
         let generation = listeningGeneration
+        let sampledProfileGeneration = profileGeneration
         let callbackTouches = touches.filter {
             !$0.phase.isTouching || $0.pressure.isFinite
         }
         onTouchFrame?(callbackTouches)
         guard listeningGeneration == generation else { return }
 
-        let result = frameProcessor.consume(
+        let sample = frameProcessor.sample(
             touches,
-            timestamp: timestamp,
-            selectionStrategy: selectionStrategy,
-            rate: rate
+            selectionStrategy: selectionStrategy
         )
-        onPressureSample?(result.maximumPressure, result.activeTouchCount)
+        onPressureSample?(sample.maximumPressure, sample.activeTouchCount)
         guard listeningGeneration == generation else { return }
         onSelectedPressureSample?(
-            result.selectedPressure,
-            result.activeTouchCount
+            sample.selectedPressure,
+            sample.activeTouchCount
         )
 
-        guard listeningGeneration == generation else { return }
-        guard isFresh() else {
+        guard listeningGeneration == generation,
+              profileGeneration == sampledProfileGeneration else {
+            return
+        }
+        guard let pressure = sample.selectedPressure else {
             frameProcessor.resetHaptics()
             return
         }
 
-        guard isAutomaticHapticsEnabled,
-              let emission = result.emission else {
+        // Callbacks can delay the frame. Only a fresh sample can advance the
+        // emission state of a continuing contact.
+        guard isFresh(), isAutomaticHapticsEnabled else { return }
+
+        // At rate zero, only a successful command should suppress the next
+        // attempt at the same level. Positive rates still pace failed attempts.
+        let retryState = rate == 0 ? frameProcessor : nil
+        guard let emission = frameProcessor.hapticEmission(
+            for: pressure,
+            timestamp: timestamp,
+            rate: rate
+        ) else {
             return
         }
 
-        performHapticTrigger(level: emission.levelIndex + 1)
+        performHapticTrigger(level: emission.levelIndex + 1, command: emission.command) {
+            if let retryState { frameProcessor = retryState }
+        }
     }
 
     private func performHapticTrigger(level: Int) {
@@ -377,8 +407,16 @@ public final class TrackpadPressureHaptics {
             return
         }
 
-        let command = profile.levels[level - 1].command
+        performHapticTrigger(level: level, command: profile.levels[level - 1].command)
+    }
+
+    private func performHapticTrigger(
+        level: Int,
+        command: RawHapticCommand,
+        onFailure: () -> Void = {}
+    ) {
         let succeeded = hapticTrigger(command)
+        if !succeeded { onFailure() }
         onHapticTrigger?(.init(level: level, succeeded: succeeded))
     }
 

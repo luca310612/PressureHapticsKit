@@ -18,7 +18,7 @@ macOSのトラックパッド圧力入力を取得し、圧力レベルに応じ
 2. `PressureHapticController`が校正値で圧力を正規化し、プロファイルとヒステリシス、出力間隔からハプティックレベルを決めます。
 3. `TrackpadPressureHaptics`が選ばれたレベルのnative commandをOMS（OpenMultitouchSupport）へ送り、結果をcallbackで通知します。
 
-`PressureWeightMeter`はこの自動出力経路とは独立しており、アプリが圧力callbackの値を渡して使います。各型・callback・データ経路の詳細は[構造・実装ガイド](docs/ARCHITECTURE.md)を参照してください。
+`PressureWeightMeter`はこの自動出力経路とは独立しており、アプリが圧力callbackの値を渡して使います。
 
 ## 基本利用
 
@@ -49,7 +49,9 @@ guard haptics.start() else {
 }
 ```
 
-正規化圧力は 0〜10 のスケールです。`PressureCalibration.normalize(_:)` もプロファイル閾値・ヒステリシスも同じスケールを共有します。
+正規化圧力は 0〜10 のスケールです。`PressureCalibration.normalize(_:)` もプロファイル閾値・ヒステリシスも同じスケールを共有します。上限値 10 のヒステリシスは全スケールを帯域に含めるため、`rate > 0` では最初の閾値未満の接触中でも再出力が許可され得ます。
+
+既定の `rate = 0` で自動出力に失敗した場合は、次の新鮮な入力フレームで同じレベルを再試行できます。`rate > 0` では、同じレベルの再試行にも設定した出力間隔が適用されます。
 
 終了時は`stop()`を呼びます。callbackが`haptics`自身を強く参照する場合は、weak captureを使うか、`shutdown()`を呼んでcallbackを解放してください。
 
@@ -61,7 +63,7 @@ haptics.shutdown()
 
 ## 段階数の設定
 
-レベル数・閾値・強さは自由に設定できます。既定の `.sevenStage`（7段階）のほか、レベル数だけ指定した等間隔プロファイルや、閾値を個別指定したプロファイルを `TrackpadPressureHaptics` の `profile` プロパティに割り当てます。監視中でも差し替えられます。
+既定の `.sevenStage`（7段階）のほか、レベル数を指定した等間隔プロファイルや、閾値と強さを個別指定したプロファイルを `TrackpadPressureHaptics` の `profile` プロパティに割り当てます。`linear(levelCount:)` の指定範囲は1〜65,536段階です。監視中でもプロファイルを差し替えられます。
 
 ```swift
 // レベル数だけ指定（閾値・強さは等間隔で自動生成）
@@ -85,13 +87,13 @@ haptics.profile = try PressureHapticProfile(levels: [
 
 ## 圧力差と重量
 
-校正点を指定した`PressureWeightMeter`だけが実重量を返します。校正点がない場合は、互換動作としてタレとの差分を返します。未校正値を明示的に扱う場合は`pressureDelta(for:)`を使用してください。
+`PressureWeightMeter` は、有効な校正点が2件以上あれば重量を返し、指定した校正点が不足しているか無効な場合は `nil` を返します。校正点が0件の場合は、互換動作としてタレとの差分を返します。圧力差を明示的に取得するには `pressureDelta(for:)` を使用してください。
 
-## ローカル依存と検証
+## 同梱ライブラリと検証
 
-`OpenMultitouchSupport` の Swift ラッパーは [Vendor/OpenMultitouchSupport](Vendor/OpenMultitouchSupport/README.md) に取り込んでいます。元の1.0.12を基に、同期入力購読と起動失敗処理を修正しています。native XCFramework は元のバージョンとchecksumに固定されています。
+このパッケージは上流の `OpenMultitouchSupport` 1.0.12に依存します。同期入力購読と起動失敗処理を修正した [同梱ラッパー](Vendor/OpenMultitouchSupport/README.md) は `PressureHapticsMultitouch` としてビルドし、上流パッケージが配布 URL とチェックサムを指定する XCFramework を共有します。
 
-入力は最新1フレームに集約し、接触順・接触寿命を保持します。取得後100msを超えたフレームからの自動振動を抑止します。圧力・接触終了の通知は維持します。
+入力は最新1フレームに集約し、接触順・接触寿命を保持します。通知済みの接触の後に接触数が `0` になった場合は、集約をまたいでも再接触より先に接触数 `0` を通知します。取得後100msを超えたフレームは入力通知だけを行います。
 
 ```sh
 swift test

@@ -142,6 +142,9 @@ final class PressureHapticsCoreRegressionTests: XCTestCase {
         XCTAssertEqual(calibration.grams(for: 10) ?? -1, 10, accuracy: 0.001)
         XCTAssertEqual(calibration.grams(for: 30) ?? -1, 30, accuracy: 0.001)
         XCTAssertEqual(calibration.grams(for: 50) ?? -1, 50, accuracy: 0.001)
+        let meter = PressureWeightMeter(calibration: calibration, zeroOffset: 10)
+        XCTAssertTrue(meter.isMassCalibrated)
+        XCTAssertEqual(meter.grams(for: 30), 20)
         XCTAssertNil(
             PressureCalibration(
                 restingPressure: 0,
@@ -152,5 +155,36 @@ final class PressureHapticsCoreRegressionTests: XCTestCase {
                 ]
             ).grams(for: 15)
         )
+    }
+
+    func testDuplicateMassPointsAreNotReportedAsCalibrated() {
+        let calibration = PressureCalibration(
+            restingPressure: 0,
+            maximumPressure: 100,
+            massPoints: [.init(pressure: 10, grams: 0), .init(pressure: 10, grams: 5)]
+        )
+        let meter = PressureWeightMeter(calibration: calibration, zeroOffset: 10)
+        XCTAssertFalse(meter.isMassCalibrated)
+        XCTAssertNil(meter.grams(for: 25))
+        XCTAssertEqual(meter.pressureDelta(for: 25), 15)
+    }
+
+    func testSingleMassPointDoesNotReturnPressureAsGrams() {
+        let calibration = PressureCalibration(
+            restingPressure: 0,
+            maximumPressure: 100,
+            massPoints: [.init(pressure: 10, grams: 5)]
+        )
+        var meter = PressureWeightMeter(calibration: calibration)
+        meter.tare(rawPressure: 10)
+        XCTAssertNil(meter.currentGrams)
+        XCTAssertNil(meter.update(rawPressure: 25))
+        XCTAssertEqual(meter.pressureDelta(for: 25), 15)
+    }
+
+    func testLinearProfileRejectsExcessiveLevelCounts() {
+        XCTAssertThrowsError(try PressureHapticProfile.linear(levelCount: 65_537)) {
+            XCTAssertEqual($0 as? PressureHapticProfileError, .invalidLevelCount(65_537))
+        }
     }
 }

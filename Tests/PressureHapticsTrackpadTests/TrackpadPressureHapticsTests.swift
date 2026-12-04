@@ -242,6 +242,22 @@ final class TrackpadPressureHapticsTests: XCTestCase {
         XCTAssertEqual(result?.succeeded, false)
     }
 
+    func testFailedAutomaticHapticRetriesAtRateZeroUntilItSucceeds() {
+        let recorder = HapticTriggerRecorder()
+        let haptics = makeHaptics(recorder: recorder)
+        let touch = makeTouch(id: 1, pressure: 350)
+        var results: [Bool] = []
+        haptics.onHapticTrigger = { results.append($0.succeeded) }
+
+        recorder.result = false
+        haptics.consume([touch], timestamp: 0)
+        recorder.result = true
+        haptics.consume([touch], timestamp: 0.01)
+        haptics.consume([touch], timestamp: 0.02)
+
+        XCTAssertEqual(results, [false, true])
+    }
+
     func testManualModeSuppressesPressureHapticsButPreservesInputAndExplicitHaptics() {
         let recorder = HapticTriggerRecorder()
         let haptics = makeHaptics(recorder: recorder)
@@ -259,20 +275,23 @@ final class TrackpadPressureHapticsTests: XCTestCase {
         XCTAssertEqual(recorder.commands.count, 1)
     }
 
-    func testPressureAttemptForwardsRateToFrameProcessor() {
+    func testPositiveRatePacesAutomaticHapticsAfterFailure() {
         let recorder = HapticTriggerRecorder()
         let haptics = makeHaptics(recorder: recorder)
         haptics.rate = 20
-        var reportedLevels: [Int] = []
-        haptics.onHapticTrigger = { reportedLevels.append($0.level) }
+        var results: [Bool] = []
+        haptics.onHapticTrigger = { results.append($0.succeeded) }
         let touch = makeTouch(id: 1, pressure: 350)
 
+        recorder.result = false
         haptics.consume([touch], timestamp: 0)
+        recorder.result = true
         haptics.consume([touch], timestamp: 0.01)
         haptics.consume([touch], timestamp: 0.06)
+        haptics.consume([touch], timestamp: 0.07)
 
         XCTAssertEqual(recorder.commands.count, 2)
-        XCTAssertEqual(reportedLevels, [3, 3])
+        XCTAssertEqual(results, [false, true])
     }
 
     func testLevelHysteresisRejectsInvalidAssignments() {

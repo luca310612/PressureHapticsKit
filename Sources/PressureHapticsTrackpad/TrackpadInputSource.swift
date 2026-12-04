@@ -1,6 +1,6 @@
 import Combine
 import Foundation
-import OpenMultitouchSupport
+import PressureHapticsMultitouch
 
 /// Internal boundary so listener failure and queued input are testable without
 /// opening a device or sending a native haptic command.

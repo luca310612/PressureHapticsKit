@@ -5,6 +5,7 @@
 */
 
 import Combine
+import OpenMultitouchSupport
 @preconcurrency import OpenMultitouchSupportXCF
 import os
 
@@ -174,6 +175,3 @@ public final class OMSManager: Sendable {
         }
     }
 }
-
-extension AnyCancellable: @retroactive @unchecked Sendable {}
-extension PassthroughSubject: @retroactive @unchecked Sendable {}

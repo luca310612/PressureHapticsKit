@@ -1,4 +1,4 @@
-import OpenMultitouchSupport
+import PressureHapticsMultitouch
 
 public enum TrackpadTouchPhase: String, Sendable, Hashable, CaseIterable {
     case notTouching

@@ -115,6 +115,36 @@ final class InputLifecycleTests: XCTestCase {
         XCTAssertEqual(commands, 1)
     }
 
+    func testProfileChangedInInputCallbackAppliesToTheNextFrame() throws {
+        let oldProfile = try PressureHapticProfile.custom(
+            thresholds: [1], intensities: [0.5]
+        )
+        let newProfile = try PressureHapticProfile.custom(
+            thresholds: [8], intensities: [2]
+        )
+        for callbackIndex in 0..<3 {
+            var intensities: [Float] = []
+            let haptics = makeHaptics(trigger: { command in
+                intensities.append(command.rawParameter2)
+                return true
+            })
+            haptics.profile = oldProfile
+            let replaceProfile: () -> Void = { [weak haptics] in haptics?.profile = newProfile }
+            switch callbackIndex {
+            case 0: haptics.onTouchFrame = { _ in replaceProfile() }
+            case 1: haptics.onPressureSample = { _, _ in replaceProfile() }
+            default: haptics.onSelectedPressureSample = { _, _ in replaceProfile() }
+            }
+
+            haptics.consume([touch(1, 500)], timestamp: 0)
+            XCTAssertTrue(intensities.isEmpty, "Suppressed on the frame that changed the profile")
+            haptics.consume([touch(1, 200)], timestamp: 1)
+            XCTAssertTrue(intensities.isEmpty, "Normalized pressure 2 is below the new threshold")
+            haptics.consume([touch(1, 500)], timestamp: 2)
+            XCTAssertEqual(intensities, [2])
+        }
+    }
+
     func testStartRejectsSuccessWithoutListenerAndReleasesOwnership() {
         for result in [true, false] {
             let input = TestInputSource(startResult: result, createsListener: false)
@@ -214,27 +244,61 @@ final class InputLifecycleTests: XCTestCase {
         XCTAssertEqual(commands, 1)
     }
 
-    func testCoalescedReleaseResetsEmissionAndNewFirstTouch() async {
+    func testCoalescedReleaseIsDeliveredBeforeTheNewFirstTouch() async {
         let input = TestInputSource()
         var commands = 0
         var selected: [Float?] = []
+        var counts: [Int] = []
+        var phases: [[TrackpadTouchPhase]] = []
         let haptics = makeHaptics(input: input, trigger: { _ in commands += 1; return true })
         haptics.selectionStrategy = .firstTouch
+        haptics.onTouchFrame = { phases.append($0.map(\.phase)) }
+        haptics.onPressureSample = { _, count in counts.append(count) }
         haptics.onSelectedPressureSample = { pressure, _ in selected.append(pressure) }
+        let release = TrackpadTouchSample(id: 2, position: .zero, pressure: 0, phase: .leaving)
         let nextSession = [touch(1, 480), touch(2, 500)]
         haptics.onHapticTrigger = { _ in
             guard commands == 1 else { return }
             // Publish while the consumer is still processing its first frame,
             // so the intermediate release is definitely coalesced.
-            input.send([], timestamp: 10)
+            input.send([release], timestamp: 10)
             input.send(nextSession, timestamp: 10)
         }
         XCTAssertTrue(haptics.start())
         defer { haptics.shutdown() }
         input.send([touch(2, 500), touch(1, 480)], timestamp: 10)
-        await waitUntil { selected.count == 2 }
-        XCTAssertEqual(selected, [500, 480])
+        await waitUntil { commands == 2 }
+        XCTAssertEqual(selected, [500, nil, 480])
+        XCTAssertEqual(counts, [2, 0, 2])
+        XCTAssertEqual(phases, [[.touching, .touching], [.leaving], [.touching, .touching]])
         XCTAssertEqual(commands, 2, "The new session must emit even at the same level and rate zero")
+
+        input.send([touch(1, 490), touch(2, 500)], timestamp: 10)
+        await waitUntil { selected.last == 490 }
+        XCTAssertEqual(selected, [500, nil, 480, 490], "The release must not be delivered twice")
+        XCTAssertEqual(commands, 2)
+    }
+
+    func testCoalescedReleaseCallbackCanStopBeforeTheNextContact() async {
+        let input = TestInputSource()
+        var counts: [Int] = []
+        let haptics = makeHaptics(input: input)
+        haptics.onPressureSample = { [weak haptics] _, count in
+            counts.append(count)
+            if count == 0 { haptics?.stop() }
+        }
+        let contact = touch(1, 500)
+        haptics.onHapticTrigger = { _ in
+            guard counts.count == 1 else { return }
+            input.send([], timestamp: 10)
+            input.send([contact], timestamp: 10)
+        }
+        XCTAssertTrue(haptics.start())
+        defer { haptics.shutdown() }
+        input.send([contact], timestamp: 10)
+        await waitUntil { counts.count >= 2 }
+        XCTAssertEqual(counts, [1, 0])
+        XCTAssertFalse(haptics.isListening)
     }
 
     func testStaleInputUpdatesReleaseStateButCannotEmit() async {
@@ -255,6 +319,35 @@ final class InputLifecycleTests: XCTestCase {
         await waitUntil { counts.count == 3 }
         XCTAssertEqual(counts.last, 0)
         XCTAssertEqual(commands, 1)
+        input.send([touch(1, 500)], timestamp: 10)
+        await waitUntil { counts.count == 4 }
+        XCTAssertEqual(commands, 2, "A release allows a new contact to emit at the same level")
+    }
+
+    func testStaleInputDoesNotRetriggerAContinuingLevelAtRateZero() async {
+        let input = TestInputSource()
+        let clock = OSAllocatedUnfairLock(initialState: TimeInterval(10))
+        var levels: [Int] = []
+        var samples: [Float?] = []
+        let haptics = makeHaptics(input: input, uptime: { clock.withLock { $0 } })
+        haptics.onHapticTrigger = { levels.append($0.level) }
+        haptics.onSelectedPressureSample = { pressure, _ in samples.append(pressure) }
+        XCTAssertTrue(haptics.start())
+        defer { haptics.shutdown() }
+
+        input.send([touch(1, 500)], timestamp: 10)
+        await waitUntil { samples.count == 1 }
+        XCTAssertEqual(levels, [6])
+
+        clock.withLock { $0 = 10.25 }
+        input.send([touch(1, 600)], timestamp: 10.01)
+        await waitUntil { samples.count == 2 }
+        XCTAssertEqual(levels, [6])
+
+        input.send([touch(1, 500)], timestamp: 10.25)
+        await waitUntil { samples.count == 3 }
+        XCTAssertEqual(samples, [500, 600, 500])
+        XCTAssertEqual(levels, [6], "A stale sample cannot change the last emitted level")
     }
 
     func testFrameThatBecomesStaleInsideCallbackDoesNotEmit() async {
