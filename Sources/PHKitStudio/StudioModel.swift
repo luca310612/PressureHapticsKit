@@ -26,6 +26,7 @@ final class StudioModel: ObservableObject {
     @Published var minimumDuration = 0.0
     @Published var points: [Point] = []
     @Published var contacts: [PressureContact] = []
+    @Published private(set) var inkStrokes: [[TrackpadInkInput.Point]] = []
     @Published var heat = Array(repeating: UInt16.zero, count: 256)
     @Published var statistics = PressureInputStatistics()
     @Published var errors: [String] = []
@@ -52,6 +53,8 @@ final class StudioModel: ObservableObject {
     private var analysis = try! PressureInputEngine(calibration: .init(restingPressure: 100, maximumPressure: 600),
                                                     filters: [.lowPass(cutoff: 24)])
     private var textureEngine = HapticTextureEngine()
+    private var inkInput = TrackpadInkInput()
+    private var isDrawingActive = false
     private var controller: VirtualTrackpadController?
     private var recording: [PressureInputFrame] = []
     private var origin: TimeInterval?
@@ -108,6 +111,7 @@ final class StudioModel: ObservableObject {
         isRecording = false
         repeatingID = nil
         contacts = []
+        inkInput.reset()
     }
 
     func emergencyStop() {
@@ -299,6 +303,7 @@ final class StudioModel: ObservableObject {
     private func resetInput() {
         analysis.reset()
         textureEngine.reset()
+        inkInput.reset()
         _ = controller?.reset()
         statistics = .init()
         points = []
@@ -308,6 +313,9 @@ final class StudioModel: ObservableObject {
 
     private func consume(_ frame: PressureInputFrame, recorded: Bool = false) {
         guard let result = analysis.consume(frame) else { return }
+        if isDrawingActive, !recorded, let event = inkInput.consume(result) {
+            appendInk(event)
+        }
         statistics.consume(frame)
         contacts = result.contacts
         let peak = result.contacts.max(by: { $0.normalizedPressure < $1.normalizedPressure })
@@ -339,6 +347,27 @@ final class StudioModel: ObservableObject {
             for command in textureEngine.consume(result) {
                 do { try engine.play(command) } catch { report(error) }
             }
+        }
+    }
+
+    func setDrawingActive(_ active: Bool) {
+        guard active != isDrawingActive else { return }
+        isDrawingActive = active
+        inkInput.reset(ignoring: contacts)
+    }
+
+    func clearInk() {
+        inkInput.reset(ignoring: contacts)
+        inkStrokes.removeAll()
+    }
+
+    private func appendInk(_ event: TrackpadInkInput.Event) {
+        switch event {
+        case .began(let point):
+            inkStrokes.append([point])
+        case .moved(let point):
+            guard let index = inkStrokes.indices.last, inkStrokes[index].last != point else { return }
+            inkStrokes[index].append(point)
         }
     }
 

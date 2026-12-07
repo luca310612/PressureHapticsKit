@@ -11,7 +11,7 @@ struct StudioView: View {
     @State private var rawThird: Float = 2
 
     private enum Page: String, CaseIterable, Identifiable {
-        case input = "入力", timeline = "タイムライン", texture = "テクスチャ"
+        case input = "入力", drawing = "描画", timeline = "タイムライン", texture = "テクスチャ"
         case controller = "コントローラー", calibration = "校正", recording = "記録・再生", diagnostics = "診断"
         var id: Self { self }
     }
@@ -21,14 +21,10 @@ struct StudioView: View {
             List(Page.allCases, selection: $selection) { page in Text(page.rawValue).tag(page) }
                 .navigationSplitViewColumnWidth(min: 150, ideal: 180)
         } detail: {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    Text(selection.rawValue).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    content
-                }
-                .frame(maxWidth: 850, alignment: .leading)
-                .padding(24)
-                .frame(maxWidth: .infinity)
+            if selection == .drawing {
+                detail
+            } else {
+                ScrollView { detail }
             }
         }
         .frame(minWidth: 770, minHeight: 530)
@@ -40,6 +36,16 @@ struct StudioView: View {
             Button("停止解除", action: model.resetEmergencyStop)
         }
         .onDisappear { model.stop() }
+    }
+
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Text(selection.rawValue).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            content
+        }
+        .frame(maxWidth: 850, alignment: .leading)
+        .padding(24)
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
@@ -60,6 +66,8 @@ struct StudioView: View {
                 }.frame(height: 125)
             }
             touchMap
+        case .drawing:
+            DrawingCanvas(model: model)
         case .timeline:
             Toggle("OMS内蔵アクチュエータを使用", isOn: $model.useOMS).onChange(of: model.useOMS) { _ in model.backendChanged() }
             HStack {

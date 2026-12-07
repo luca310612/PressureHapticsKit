@@ -47,6 +47,8 @@ func makeEngine() throws -> HapticEngine {
 | 重量測定 | `swift run pressure-haptics-demo` のタレ機能を使用する。デモの表示値は生圧力差。質量を扱うときは校正プロファイルに既知の質量点を入れる |
 | 描画 | `PressureAnalysis.contacts` の座標をキャンバス座標に変換し、`normalizedPressure / 10` をブラシの太さや不透明度へ割り当てる。接触の終了時にストロークを閉じ、空間的な触覚はテクスチャ用のパルスで表現する |
 
+Studio の「描画」で「入力開始」を押すと、トラックパッド全面がキャンバスに対応します。端や中央に指を置くと、マウスポインターの位置に関係なく対応する場所から描けます。筆圧で線の太さが変わり、指を離して置き直すと新しい線になります。描画を受け付けるのは、Studio が前面にあり「描画」を開いている間です。
+
 SwiftUI の接続は Studio を参照。AppKit は `HapticOutput.appKit()` を提供。SpriteKit、SceneKit、Metal、GameController の表は統合点の例。OSに認識される仮想デバイス登録や外部ゲームエンジンのバインディングは将来の拡張。
 
 ## 性能
